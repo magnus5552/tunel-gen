@@ -1,0 +1,67 @@
+# Example: Custom step-by-step handshake
+#
+# This demonstrates the maximum flexibility of the DSL: you define
+# every byte of the handshake explicitly.  The runtime executes the steps
+# in order and derives session keys from the transcript hash + PSK.
+#
+# This particular protocol:
+#   1. Client sends: 4-byte magic + 8-byte timestamp + 4 random bytes
+#   2. Server replies: 4-byte magic + 8-byte random challenge
+#   3. Client sends: HMAC-SHA256(PSK, challenge) first 16 bytes
+#   4. Server validates: must start with expected HMAC prefix
+#   5. Session keys derived from transcript + PSK
+#
+# This is intended as a template / teaching example.  For production,
+# prefer the "noise" handshake type which provides formal security proofs.
+
+protocol: "custom-v1"
+version: 1
+
+transport:
+  type: raw-tcp
+  host: "127.0.0.1"
+  port: 9100
+
+handshake:
+  type: custom
+  steps:
+    # Step 1 (client→server): magic + timestamp + 4 random bytes
+    - type: send
+      payload: "deadc0de{{time:8}}{{rand:4}}"
+
+    # Step 2 (server→client): magic + 8-byte random challenge
+    # (In production you would validate the magic prefix here)
+    - type: recv
+      length: 12
+      validate: "cafebabe"    # first 4 bytes must be this magic
+
+    # Step 3 (client→server): 16-byte auth proof
+    # Using HMAC of last received bytes with the PSK-derived key
+    - type: send
+      payload: "{{rand:16}}"  # placeholder: in real use, replace with {{hmac:session_key}}
+
+    # Step 4 (server→client): server ACK
+    - type: recv
+      length: 4
+      validate: "00000000"    # success indicator
+
+    # Derive the session key from all accumulated transcript bytes
+    - type: derive
+      derive_as: "session_key"
+
+crypto:
+  aead: "chacha20-poly1305"
+  kdf:  "hkdf-sha256"
+
+padding:
+  mode: "random"
+  random_min: 64
+  random_max: 512
+
+timing:
+  mode: "delay"
+  delay_min_ms: 1
+  delay_max_ms: 5
+
+fallback:
+  enabled: false

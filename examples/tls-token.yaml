@@ -1,0 +1,60 @@
+# Example: TLS-token (Cloak/Reality-style) handshake
+#
+# Security properties:
+#   - The outer TLS 1.3 layer with a browser fingerprint makes the traffic
+#     indistinguishable from regular HTTPS to passive DPI.
+#   - A time-bound HKDF-derived token is sent over TLS immediately after the
+#     TLS handshake.  Only clients with the correct PSK can generate a valid token.
+#   - The server validates the token within a ±30-second window to tolerate
+#     minor clock skew.
+#   - Unauthenticated connections (censors, scanners) are silently proxied to
+#     the real www.cloudflare.com, making active probing ineffective.
+#   - After the token exchange, data is encrypted with ChaCha20-Poly1305 on top
+#     of TLS (double encryption: TLS + tunnel AEAD).
+#
+# Setup:
+#   1. Generate PSK: openssl rand -hex 32
+#   2. Generate TLS cert (or use a real Let's Encrypt cert for production):
+#        openssl req -x509 -newkey rsa:2048 -keyout server.key -out server.crt -days 365 -nodes
+#   3. Start server:  tunnel-server -config examples/tls-token.yaml
+#   4. Start client:  tunnel-client -config examples/tls-token.yaml
+
+protocol: "tls-token-v1"
+version: 1
+
+transport:
+  type: tls
+  host: "127.0.0.1"
+  port: 443
+  tls:
+    version: "1.3"
+    fingerprint: "firefox-120"
+    alpn: ["h2", "http/1.1"]
+    sni: "www.cloudflare.com"
+    cert_file: "server.crt"
+    key_file:  "server.key"
+    insecure: true
+
+handshake:
+  type: tls-token
+  tls_token:
+    field: "session_ticket"   # conceptually; token is sent as first app-data bytes
+    kdf: "hkdf-sha256"
+    psk: "0000000000000000000000000000000000000000000000000000000000000001"
+    length: 48
+
+crypto:
+  aead: "chacha20-poly1305"
+  kdf:  "hkdf-sha256"
+
+padding:
+  mode: "mimicry"
+  profile: "chrome-browsing"  # mimic Chrome browsing packet-length distribution
+
+timing:
+  mode: "none"
+
+fallback:
+  enabled: true
+  mode: "reverse-proxy"
+  target: "https://www.cloudflare.com"

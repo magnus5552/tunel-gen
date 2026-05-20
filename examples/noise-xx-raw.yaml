@@ -1,0 +1,55 @@
+# Example: Noise XX handshake over raw TCP (no TLS layer)
+#
+# Security properties:
+#   - XX pattern: both sides exchange static keys during the handshake,
+#     providing mutual authentication without pre-sharing the remote key.
+#   - No TLS: the handshake bytes are random-looking (Noise handshake
+#     messages have high entropy with no recognisable structure).
+#   - PSK mixes additional secret material at the end of the handshake.
+#   - Fixed-size padding: all frames are padded to 1400 bytes, making
+#     per-frame length uniform (defeats length-based classifiers).
+#
+# Trade-offs vs noise-ik-over-tls:
+#   - Pro: simpler setup (no TLS cert needed)
+#   - Con: no TLS layer → traffic is obviously not HTTPS → detectable by
+#          classifiers that look for the absence of a TLS handshake.
+#   - Use case: internal networks where TLS mimicry is not needed.
+#
+# Setup:
+#   1. Run `keygen` twice (server + client).
+#   2. Fill in hex keys.  XX does NOT require pre-sharing the remote key
+#      (it is transmitted during the handshake), but you must verify it
+#      out-of-band to prevent MITM attacks.
+#   3. Start server:  tunnel-server -config examples/noise-xx-raw.yaml
+#   4. Start client:  tunnel-client -config examples/noise-xx-raw.yaml
+
+protocol: "noise-xx-raw-v1"
+version: 1
+
+transport:
+  type: raw-tcp
+  host: "127.0.0.1"
+  port: 9000
+
+handshake:
+  type: noise
+  noise:
+    pattern: "XXpsk3"
+    cipher_suite: "25519:ChaChaPoly:BLAKE2s"
+    psk: "0000000000000000000000000000000000000000000000000000000000000001"
+    local_key: "generate"     # generate a fresh ephemeral keypair each run
+    # remote_key not needed for XX: the remote static key is sent in the handshake
+
+crypto:
+  aead: "chacha20-poly1305"
+  kdf:  "hkdf-sha256"
+
+padding:
+  mode: "fixed"
+  fixed_size: 1400            # all frames are exactly 1400 bytes
+
+timing:
+  mode: "none"
+
+fallback:
+  enabled: false

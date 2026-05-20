@@ -1,0 +1,64 @@
+# Example: Noise IKpsk2 handshake over TLS 1.3 with Chrome-120 fingerprint
+#
+# Security properties:
+#   - TLS layer hides the Noise handshake from passive DPI
+#   - Chrome-120 fingerprint makes the TLS ClientHello indistinguishable
+#     from a real browser connection
+#   - IKpsk2 pattern: initiator authenticates to a known server key,
+#     PSK adds a second factor (similar to WireGuard's Noise_IKpsk2)
+#   - Reverse-proxy fallback: unauthenticated connections get www.microsoft.com
+#
+# Setup:
+#   1. Run `keygen` to generate server and client static keypairs.
+#   2. Fill in the hex keys below.
+#   3. Generate a TLS cert: openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 \
+#        -keyout server.key -out server.crt -days 365 -nodes -subj "/CN=tunnel"
+#   4. Choose a random 32-byte PSK: openssl rand -hex 32
+#   5. Start the server:  tunnel-server -config examples/noise-ik-over-tls.yaml
+#   6. Start the client:  tunnel-client -config examples/noise-ik-over-tls.yaml -socks5 127.0.0.1:1080
+#   7. Test:              curl --socks5 127.0.0.1:1080 https://example.com
+
+protocol: "noise-ik-tls-v1"
+version: 1
+
+transport:
+  type: tls
+  host: "127.0.0.1"          # server address (client connects here)
+  port: 8443
+  tls:
+    version: "1.3"
+    fingerprint: "chrome-120" # imitate Chrome 120 ClientHello (uTLS)
+    alpn: ["h2", "http/1.1"]
+    sni: "www.microsoft.com"  # SNI to present (must match your cert CN for real deployments)
+    cert_file: "server.crt"   # server side only
+    key_file:  "server.key"   # server side only
+    insecure: true            # skip cert verify on client side (for local testing only)
+
+handshake:
+  type: noise
+  noise:
+    pattern: "IKpsk2"
+    cipher_suite: "25519:ChaChaPoly:BLAKE2s"
+    # PSK: 32 random bytes shared between client and server (keep secret!)
+    psk: "0000000000000000000000000000000000000000000000000000000000000001"
+    # Server static keypair (generate with: keygen)
+    local_key:  "0000000000000000000000000000000000000000000000000000000000000002"
+    # Client fills remote_key with server's public key:
+    remote_key: "0000000000000000000000000000000000000000000000000000000000000003"
+
+crypto:
+  aead: "chacha20-poly1305"
+  kdf:  "hkdf-sha256"
+
+padding:
+  mode: "random"
+  random_min: 200
+  random_max: 1400
+
+timing:
+  mode: "none"
+
+fallback:
+  enabled: true
+  mode: "reverse-proxy"
+  target: "https://www.microsoft.com"
