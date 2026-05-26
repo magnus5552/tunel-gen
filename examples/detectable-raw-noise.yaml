@@ -1,0 +1,61 @@
+# Example: Detectable — raw Noise NN (no TLS, fixed padding)
+#
+# WHY THIS IS DETECTABLE
+# ──────────────────────
+# 1. No TLS outer layer: the connection opens with a raw Noise handshake.
+#    Any DPI that expects an HTTP or TLS greeting will immediately flag this
+#    as an unknown/encrypted protocol.
+#
+# 2. Fixed 1400-byte padding: every frame on the wire is exactly 1400 bytes.
+#    Real HTTPS traffic has a highly variable packet-length distribution
+#    (ACKs at ~40 bytes, TLS records at 100-1400 bytes).  A stream of
+#    uniform 1400-byte segments is a strong VPN/tunnel signature.
+#
+# 3. Noise NN pattern (no static-key authentication): the handshake is
+#    unauthenticated.  A censor can connect, complete the handshake, and
+#    probe the tunnel freely — there is no PSK or token to gate access.
+#
+# 4. Non-standard port (9001): trivially blocked by port-level firewalls.
+#
+# 5. No fallback: probing connections receive an error/RST, confirming
+#    that this is not a real HTTPS server.
+#
+# Detection methods that fire:
+#   M2  Suricata:  rules 9000010 (known tunnel port), 9000011 (uniform 1400-byte segments)
+#   M4  ML prob:   high (near-MTU uniform frames → VPN heuristic fires)
+#   M5  Seq prob:  high (first 5 packets all large)
+#   M6  KL-len:    high (all lengths in single bin vs. bimodal HTTPS)
+#   M8  Probe:     ratio=1.0 (RST on random bytes, no HTTP response, no fallback)
+#
+# Setup (local test):
+#   1. tunnel-server -config examples/detectable-raw-noise.yaml
+#   2. tunnel-client  -config examples/detectable-raw-noise.yaml
+
+protocol: "noise-nn-raw-v1"
+version: 1
+
+transport:
+  type: raw-tcp
+  host: "127.0.0.1"
+  port: 9001                 # non-standard, easily blocked
+
+handshake:
+  type: noise
+  noise:
+    pattern: "NN"            # No static-key auth — unauthenticated
+    cipher_suite: "25519:ChaChaPoly:BLAKE2s"
+    local_key: "generate"   # ephemeral only; no PSK
+
+crypto:
+  aead: "chacha20-poly1305"
+  kdf:  "hkdf-sha256"
+
+padding:
+  mode: "fixed"
+  fixed_size: 1400           # every frame is exactly 1400 bytes → strong VPN signature
+
+timing:
+  mode: "none"
+
+fallback:
+  enabled: false             # probers get RST — confirms non-HTTPS server

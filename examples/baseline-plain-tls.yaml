@@ -1,0 +1,71 @@
+# Example: Baseline — plain TLS (closest to regular HTTPS)
+#
+# PURPOSE
+# ───────
+# This configuration is the comparison baseline.  It does everything a real
+# HTTPS client does and nothing that a VPN client would do:
+#
+#   - Firefox-120 TLS fingerprint  (same cipher suites, extensions, curves as
+#     a real Firefox browser)
+#   - Sends SNI = "www.google.com"  (real browser behaviour)
+#   - ALPN = ["h2", "http/1.1"]    (real browser behaviour)
+#   - No extra application-layer handshake (type: none) — just TLS + data
+#   - Variable padding that mimics Chrome/Firefox browsing distribution
+#   - Fallback to google.com for unauthenticated connections — active probers
+#     see a legitimate HTTPS response, indistinguishable from the real site
+#
+# Expected detection results (all checks should PASS):
+#   M1  nDPI:       TLS / HTTPS — not classified as VPN         → PASS
+#   M2  Suricata:   no alerts (SNI present, standard port)       → PASS
+#   M3  Zeek/JA3:   Firefox-120 matches browser DB              → PASS
+#   M4  ML prob:    low (~0.15)  — variable-size frames          → PASS
+#   M5  Seq prob:   low (~0.20)  — first packets look like TLS   → PASS
+#   M6  KL-len:     low (<0.25)  — mimicry padding close to HTTPS → PASS
+#   M7  KL-iat:     low (<0.25)  — realistic IAT on loopback     → PASS  (*)
+#   M8  Probe:      ratio=0.0    — fallback returns real HTML     → PASS
+#
+# (*) On localhost the IAT distribution differs from real-world HTTPS due to
+#     near-zero network latency.  On a real deployment with network RTT > 5 ms
+#     the KL-IAT score will be even lower.
+#
+# Setup:
+#   1. Generate a self-signed cert (or use a real Let's Encrypt cert):
+#        openssl req -x509 -newkey rsa:2048 -keyout server.key -out server.crt \
+#                -days 365 -nodes -subj "/CN=www.google.com"
+#   2. tunnel-server -config examples/baseline-plain-tls.yaml
+#   3. tunnel-client  -config examples/baseline-plain-tls.yaml
+
+protocol: "baseline-tls-v1"
+version: 1
+
+transport:
+  type: tls
+  host: "127.0.0.1"
+  port: 9443                    # HTTPS-like port; 443 requires root on Linux
+  tls:
+    version: "1.3"
+    fingerprint: "firefox-120"  # real Firefox 120 TLS fingerprint
+    alpn: ["h2", "http/1.1"]   # real browser ALPN
+    sni: "www.google.com"       # real SNI — matches fallback domain
+    cert_file: "server.crt"
+    key_file:  "server.key"
+    insecure: true              # allow self-signed cert on client side
+
+handshake:
+  type: none                    # NO extra handshake — pure TLS + data stream
+
+crypto:
+  aead: "chacha20-poly1305"
+  kdf:  "hkdf-sha256"
+
+padding:
+  mode: "mimicry"
+  profile: "chrome-browsing"   # mimics Chrome browsing packet-length distribution
+
+timing:
+  mode: "none"                 # timing shaping would make it MORE detectable
+
+fallback:
+  enabled: true
+  mode: "reverse-proxy"
+  target: "https://www.google.com"   # unauthenticated probers see real Google
